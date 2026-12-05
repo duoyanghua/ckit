@@ -21,6 +21,11 @@ ctest --test-dir build --output-on-failure
 | `ckit_test_ccia` | [`ccia/test_ccia.cpp`](ccia/test_ccia.cpp) | 互斥栈、双互斥队列、查找表、链表并发读写；4 种无锁栈与 2 种无锁队列 4P/4C 压测；细粒度队列 move-only 载荷。 |
 | `ckit_test_type_erasure` | [`type_erasure/test_type_erasure.cpp`](type_erasure/test_type_erasure.cpp) | 4 种 `MyFunction` 变体：空调用抛 `bad_function_call`、lambda / 函数指针 / 成员指针 / mutable lambda、`void` 返回、拷贝/移动语义、SBO 与堆路径切换、`target<T>()` 命中与失配。 |
 | `ckit_test_pmr` | [`pmr/test_pmr.cpp`](pmr/test_pmr.cpp) | 默认 resource 切换、null resource、monotonic 对齐与 `release()`、pool 复用与上游分配计数守恒、8 线程 `synchronized_pool_resource` 及跨线程释放、`polymorphic_allocator`（`vector`、`new_object`、`allocate_bytes`）。 |
+| `ckit_test_my_pmr_smoke` | [`my_pmr/test_my_pmr_smoke.cpp`](my_pmr/test_my_pmr_smoke.cpp) | 自研 `my_pmr<22>` 的 22 档 size class × 对齐、64 KiB chunk 内布局、chunk 容量与跨档复用、big-block 旁路、同 `npools` 实例域相等性。 |
+| `ckit_test_my_pmr_cross` | [`my_pmr/test_my_pmr_cross.cpp`](my_pmr/test_my_pmr_cross.cpp) | 远程释放 + owner drain 复用、无 TCB 线程释放、线程 churn / orphan TCB 领养、两个模板域并发。 |
+| `ckit_test_my_pmr_adversarial` | [`my_pmr/test_my_pmr_adversarial.cpp`](my_pmr/test_my_pmr_adversarial.cpp) | owner 退出与远程释放并发、全 owner 退出后的 orphan 邮箱释放、零尺寸/大对齐、同一 block 多线程轮转释放。 |
+| `ckit_test_my_pmr_stress` | [`my_pmr/test_my_pmr_stress.cpp`](my_pmr/test_my_pmr_stress.cpp) | 8 线程混合 size class + 跨线程 free + big block + 线程 churn 的随机压力（支持 `<iters> <workers>` 调参）。 |
+| `ckit_test_my_pmr_lifecycle` | [`my_pmr/test_my_pmr_lifecycle.cpp`](my_pmr/test_my_pmr_lifecycle.cpp) | `shutdown()` 生命周期契约：正常释放后关闭、orphan 邮箱 drain 后关闭、重复 `shutdown()` 幂等。 |
 | `ckit_test_spsc` | [`spsc/test_spsc.cpp`](spsc/test_spsc.cpp) | 容量边界、FIFO 顺序、环形回绕、批量 push/pop、`consume_all`、`frontPtr`，以及 3 种实现各 20 万项 1P/1C 并发校验。 |
 | `ckit_test_mpmc` | [`mpmc/test_mpmc.cpp`](mpmc/test_mpmc.cpp) | 空/满边界、单线程 FIFO、3 种实现各 4P/4C（每生产者 2 万项）完整性与去重检测。 |
 | `ckit_test_chase_lev` | [`chase_lev/test_chase_lev.cpp`](chase_lev/test_chase_lev.cpp) | owner 端 LIFO pop、thief 端 FIFO steal、动态扩容、空/满边界及 owner + 3 thief 不丢不重验证（支持 `-DCKIT_CHASE_N=...` 调整规模）。 |

@@ -1,10 +1,10 @@
 # ckit
 
-Header-only C++20 并发与底层基础设施库，涵盖无锁并发容器、安全内存回收（SMR）、多态内存管理（PMR）、类型擦除与工作窃取任务调度器。
+Header-only C++20 并发与底层基础设施库，涵盖无锁并发容器、安全内存回收（SMR）、多态内存管理（PMR）、类型擦除与工作窃取任务调度器。PMR 部分同时提供教学版 `pmr` 与自研快速路径内存池 `my_pmr`。
 
 各并发模块提供多种经典论文与工业界方案的对照实现，用于在统一测试与微基准框架下量化锁竞争、cache line 归属、内存序及回收策略的性能开销。全部组件已通过 **GCC / Clang** 双编译器构建、**ASan / UBSan / TSan** 动态检测；EBR、HP、QSBR 与 Executor 通知/在飞计数协议另经 **GenMC** 检验。
 
-`36 个头文件 · 12 个测试套件 · 8 个微基准 · 7 个 GenMC 协议模型`
+`37 个头文件 · 17 个测试套件 · 8 个微基准 · 7 个 GenMC 协议模型`
 
 ---
 
@@ -15,11 +15,14 @@ Header-only C++20 并发与底层基础设施库，涵盖无锁并发容器、�
 | [`ccia`](include/ckit/ccia) | 11 | 《C++ Concurrency in Action》第 6/7 章并发容器：互斥栈、两种互斥队列、查找表、链表；四种无锁栈（HP、`shared_ptr`、`atomic<shared_ptr>`、拆分引用计数）及两种无锁队列（单分支 push、helping）。 |
 | [`type_erasure`](include/ckit/type_erasure) | 4 | `MyFunction<R(Args...)>` 四种变体：可拷贝 / 仅移动 × 堆分配 / SBO（32 B）+ 运行期 `target<T>()`。 |
 | [`pmr`](include/ckit/pmr) | 2 | 多态内存资源体系：`memory_resource`、`monotonic_buffer_resource`、`unsynchronized_pool_resource`、`synchronized_pool_resource` 及 `polymorphic_allocator`。 |
+| [`my_pmr`](include/ckit/my_pmr) | 1 | 自研 PMR 内存池：每线程 TCB + 64 KiB chunk 位图快速路径、跨线程释放的 MPSC 邮箱、orphan/free arena 自适应回收、big-block 旁路及显式 `shutdown()` 生命周期契约。 |
 | [`spsc`](include/ckit/spsc) | 4 | 三种有界 SPSC 环形队列：rigtorp/SPSCQueue、boost::lockfree::spsc_queue（核心实现）、folly::ProducerConsumerQueue。 |
 | [`mpmc`](include/ckit/mpmc) | 4 | 三种有界 MPMC 队列：Vyukov、rigtorp/MPMCQueue、xenium `vyukov_bounded_queue`。 |
 | [`chase_lev`](include/ckit/chase_lev) | 5 | Chase-Lev 任务窃取双端队列：论文原版（Lê et al. 2013）、Taskflow Bounded/Unbounded WSQ、charlietsao、xenium。 |
 | [`reclamation`](include/ckit/reclamation) | 5 | 安全内存回收：三纪元 EBR、风险指针（`hp.hpp` 与偏特化改写 `hp_v2.hpp`）、liburcu 风格与 xenium 风格 QSBR。 |
 | [`threadpool`](include/ckit/threadpool) | 1 | Taskflow 风格 `Executor` / `Taskflow`：continuation cache、spill 溢出队列、两阶段通知器及 `corun`。 |
+
+自研内存池 `my_pmr` 的线程控制块、邮箱协议、生命周期契约与验证矩阵见 [docs/MY_PMR.md](docs/MY_PMR.md)。
 
 ## 构建与集成
 
@@ -47,7 +50,7 @@ target_link_libraries(app PRIVATE ckit::ckit)
 
 | 选项 | 默认值 | 说明 |
 |---|---|---|
-| `CKIT_BUILD_TESTS` | `ON` | 构建 12 个正确性与并发压力测试。 |
+| `CKIT_BUILD_TESTS` | `ON` | 构建 17 个正确性与并发压力测试。 |
 | `CKIT_BUILD_BENCHMARKS` | `ON` | 构建 8 个微基准程序（强制开启 `-O3 -DNDEBUG`）。 |
 | `CKIT_SANITIZER` | 空 | 可选 `thread`、`address`、`undefined` 或 `address,undefined`。 |
 
@@ -67,10 +70,10 @@ cmake --build build-asan -j && ctest --test-dir build-asan --output-on-failure
 
 | 验证项 | 覆盖范围 | 结果 |
 |---|---|---|
-| GCC 11.4（Release） | 全部测试 | **12 / 12 通过** |
-| Clang 14 + libstdc++ | 全部测试 | **12 / 12 通过** |
-| ASan + UBSan | 全部测试 | **12 / 12 通过（零告警）** |
-| TSan | 全部测试 | **12 / 12 通过（零数据竞争）** |
+| GCC 11.4（Release） | 全部测试 | **17 / 17 通过** |
+| Clang 14 + libstdc++ | 全部测试 | **17 / 17 通过** |
+| ASan + UBSan | 全部测试 | **17 / 17 通过（零告警）** |
+| TSan | 全部测试 | **17 / 17 通过（零数据竞争）** |
 | GenMC 0.10 | 7 个协议模型 | **7 / 7 验证通过** |
 
 GenMC 协议模型检验独立于 CTest 运行（需确保 `genmc` 在 `PATH` 中，或通过 `GENMC=/path/to/genmc` 指定）：
@@ -127,10 +130,10 @@ bash tests/genmc/run_all.sh
 ├── README.md
 ├── LICENSES.md
 ├── docs/BUGFIXES.md              # 缺陷分析与修复记录
+├── docs/MY_PMR.md                # my_pmr 设计、契约与验证
 ├── include/ckit/
-│   ├── ccia/  type_erasure/  pmr/  spsc/  mpmc/  chase_lev/
-│   ├── reclamation/{ebr,hp,qsbr}/
-│   └── threadpool/
+│   ├── ccia/  type_erasure/  pmr/  my_pmr/  spsc/  mpmc/
+│   └── chase_lev/  reclamation/{ebr,hp,qsbr}/  threadpool/
 ├── tests/
 │   ├── test_utils.hpp            # 断言宏、线程辅助与看门狗
 │   ├── ccia/ ... threadpool/     # 分模块测试程序
@@ -146,8 +149,9 @@ bash tests/genmc/run_all.sh
 * **头文件互斥：** `hp.hpp` 与 `hp_v2.hpp` 是同一套回收协议，接口接近但不完全兼容，不可在同一翻译单元中同时包含；`hp_v2` 采用 `deletable_obj_with_new_delete` 与裸 `std::atomic<T*>`（详见 [docs/BUGFIXES.md](docs/BUGFIXES.md) C3）。
 * **符号约定：** liburcu 风格 QSBR 导出全局 `rcu_*` 符号以保持与上游接口一致。
 * **架构假设：** 默认 cache line 大小为 64 字节（x86-64）；跨架构迁移需调整各模块对应的 `*_config.hpp`。
+* **my_pmr 生命周期：** `my_pmr<npools>` 的域由模板参数决定且进程级静态共享；`shutdown()` 只能在所有工作线程 join 且所有用户 block 已释放后调用，调用后继续使用该域属于未定义行为；空 chunk 会保留到 `shutdown()` 或自适应回收，RSS 不一定立即回落。
 * **定位声明：** 本仓库为并发机制验证与性能对照的实验性实现，不承诺与标准库或上游开源项目的 ABI 兼容。
 
 ## 许可证
 
-本仓库采用混合许可证以遵循各上游派生实现的协议要求，每个头文件首行均附带 SPDX 标识，完整映射见 [LICENSES.md](LICENSES.md)。其中 `include/ckit/pmr` 遵循 `GPL-3.0-or-later WITH GCC-exception-3.1`（派生自 libstdc++），liburcu 风格 QSBR 遵循 `LGPL-2.1-or-later`。
+本仓库采用混合许可证以遵循各上游派生实现的协议要求，每个头文件首行均附带 SPDX 标识，完整映射见 [LICENSES.md](LICENSES.md)。其中 `include/ckit/pmr` 遵循 `GPL-3.0-or-later WITH GCC-exception-3.1`（派生自 libstdc++），`include/ckit/my_pmr` 为原创实现并遵循 MIT，liburcu 风格 QSBR 遵循 `LGPL-2.1-or-later`。
