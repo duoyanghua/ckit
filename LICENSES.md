@@ -7,7 +7,7 @@
 | `include/ckit/ccia/` | 未声明许可证（基于原著示例改编） | A. Williams, *C++ Concurrency in Action*, 2nd ed., Manning |
 | `include/ckit/type_erasure/` | MIT | 原创实现 |
 | `include/ckit/pmr/` | GPL-3.0-or-later WITH GCC-exception-3.1 | libstdc++ `<memory_resource>`（FSF） |
-| `include/ckit/my_pmr/` | MIT | 原创实现（本仓库自研的 PMR 内存池，见 `docs/MY_PMR.md`） |
+| `include/ckit/my_pmr/` | MIT | 原创实现（本仓库自研的 PMR 内存池，见 `docs/my_pmr.md`） |
 | `include/ckit/spsc/spsc_rigtorp.hpp` | MIT | https://github.com/rigtorp/SPSCQueue |
 | `include/ckit/spsc/spsc_boost.hpp` | BSL-1.0 | https://github.com/boostorg/lockfree（Boost 1.85） |
 | `include/ckit/spsc/spsc_folly.hpp` | Apache-2.0 | https://github.com/facebook/folly（`ProducerConsumerQueue.h`） |

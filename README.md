@@ -22,7 +22,7 @@ Header-only C++20 并发与底层基础设施库，涵盖无锁并发容器、�
 | [`reclamation`](include/ckit/reclamation) | 5 | 安全内存回收：三纪元 EBR、风险指针（`hp.hpp` 与偏特化改写 `hp_v2.hpp`）、liburcu 风格与 xenium 风格 QSBR。 |
 | [`threadpool`](include/ckit/threadpool) | 1 | Taskflow 风格 `Executor` / `Taskflow`：continuation cache、spill 溢出队列、两阶段通知器及 `corun`。 |
 
-自研内存池 `my_pmr` 的线程控制块、邮箱协议、生命周期契约与验证矩阵见 [docs/MY_PMR.md](docs/MY_PMR.md)。
+自研内存池 `my_pmr` 的线程控制块、邮箱协议、生命周期契约与验证矩阵见 [docs/my_pmr.md](docs/my_pmr.md)。
 
 ## 构建与集成
 
@@ -130,7 +130,7 @@ bash tests/genmc/run_all.sh
 ├── README.md
 ├── LICENSES.md
 ├── docs/BUGFIXES.md              # 缺陷分析与修复记录
-├── docs/MY_PMR.md                # my_pmr 设计、契约与验证
+├── docs/my_pmr.md                # my_pmr 设计、契约与验证
 ├── include/ckit/
 │   ├── ccia/  type_erasure/  pmr/  my_pmr/  spsc/  mpmc/
 │   └── chase_lev/  reclamation/{ebr,hp,qsbr}/  threadpool/

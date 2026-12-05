@@ -5,7 +5,7 @@
 // path allocates from an in-chunk free bitmap; blocks freed by a non-owner thread
 // are parked in the owning chunk's MPSC mailbox and drained in batches by the
 // owner.  Empty / orphaned chunks are recycled through adaptive per-domain arenas,
-// and large blocks bypass the pool.  See docs/MY_PMR.md for the design, invariants
+// and large blocks bypass the pool.  See docs/my_pmr.md for the design, invariants
 // and verification matrix.
 #pragma once
 
