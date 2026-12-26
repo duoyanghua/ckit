@@ -15,15 +15,27 @@ fi
 shopt -s nullglob
 models=("$@")
 if [ ${#models[@]} -eq 0 ]; then
-  models=("$root"/reclamation/genmc/*.cpp "$root"/threadpool/genmc/*.cpp)
+  models=("$root"/reclamation/genmc/*.cpp "$root"/threadpool/genmc/*.cpp \
+          "$root"/broadcast_spmc/genmc/*.cpp)
 fi
 
 fail=0
 for model in "${models[@]}"; do
   printf '\n== %s ==\n' "${model#"$root"/}"
-  if ! "$genmc" -- "$model"; then
-    fail=1
-  fi
+  case "$model" in
+    */broadcast_spmc/genmc/*)
+      # BroadcastSPMC models use C++17 (inline variables / if constexpr) and
+      # rely on --unroll to bound the producer/consumer retry loops under RC11.
+      if ! "$genmc" --rc11 --unroll=8 -- -std=c++17 "$model"; then
+        fail=1
+      fi
+      ;;
+    *)
+      if ! "$genmc" -- "$model"; then
+        fail=1
+      fi
+      ;;
+  esac
 done
 
 exit "$fail"

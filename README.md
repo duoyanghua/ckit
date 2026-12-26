@@ -2,9 +2,9 @@
 
 Header-only C++20 并发与底层基础设施库，涵盖无锁并发容器、安全内存回收（SMR）、多态内存管理（PMR）、类型擦除与工作窃取任务调度器。PMR 部分同时提供教学版 `pmr` 与自研快速路径内存池 `my_pmr`。
 
-各并发模块提供多种经典论文与工业界方案的对照实现，用于在统一测试与微基准框架下量化锁竞争、cache line 归属、内存序及回收策略的性能开销。全部组件已通过 **GCC / Clang** 双编译器构建、**ASan / UBSan / TSan** 动态检测；EBR、HP、QSBR 与 Executor 通知/在飞计数协议另经 **GenMC** 检验。
+各并发模块提供多种经典论文与工业界方案的对照实现，用于在统一测试与微基准框架下量化锁竞争、cache line 归属、内存序及回收策略的性能开销。全部组件已通过 **GCC / Clang** 双编译器构建、**ASan / UBSan / TSan** 动态检测；EBR、HP、QSBR、Executor 通知/在飞计数与 BroadcastSPMC 游标协议另经 **GenMC** 检验。
 
-`37 个头文件 · 17 个测试套件 · 8 个微基准 · 7 个 GenMC 协议模型`
+`38 个头文件 · 18 个测试套件 · 9 个微基准 · 11 个 GenMC 协议模型`
 
 ---
 
@@ -18,11 +18,12 @@ Header-only C++20 并发与底层基础设施库，涵盖无锁并发容器、�
 | [`my_pmr`](include/ckit/my_pmr) | 1 | 自研 PMR 内存池：每线程 TCB + 64 KiB chunk 位图快速路径、跨线程释放的 MPSC 邮箱、orphan/free arena 自适应回收、big-block 旁路及显式 `shutdown()` 生命周期契约。 |
 | [`spsc`](include/ckit/spsc) | 4 | 三种有界 SPSC 环形队列：rigtorp/SPSCQueue、boost::lockfree::spsc_queue（核心实现）、folly::ProducerConsumerQueue。 |
 | [`mpmc`](include/ckit/mpmc) | 4 | 三种有界 MPMC 队列：Vyukov、rigtorp/MPMCQueue、xenium `vyukov_bounded_queue`。 |
+| [`broadcast_spmc`](include/ckit/broadcast_spmc) | 1 | 广播型 SPMC（Disruptor 独立游标）：单生产者发布、每个订阅者独立游标收全；冷路径 `seq_cst` fence（Dekker 三明治）保证动态订阅/注销不踩绕圈覆写，`Subscriber` RAII 自动注销。 |
 | [`chase_lev`](include/ckit/chase_lev) | 5 | Chase-Lev 任务窃取双端队列：论文原版（Lê et al. 2013）、Taskflow Bounded/Unbounded WSQ、charlietsao、xenium。 |
 | [`reclamation`](include/ckit/reclamation) | 5 | 安全内存回收：三纪元 EBR、风险指针（`hp.hpp` 与偏特化改写 `hp_v2.hpp`）、liburcu 风格与 xenium 风格 QSBR。 |
 | [`threadpool`](include/ckit/threadpool) | 1 | Taskflow 风格 `Executor` / `Taskflow`：continuation cache、spill 溢出队列、两阶段通知器及 `corun`。 |
 
-自研内存池 `my_pmr` 的线程控制块、邮箱协议、生命周期契约与验证矩阵见 [docs/my_pmr.md](docs/my_pmr.md)。
+自研内存池 `my_pmr` 的线程控制块、邮箱协议、生命周期契约与验证矩阵见 [docs/my_pmr.md](docs/my_pmr.md)；广播队列 `broadcast_spmc` 的 RC11 证明与验证注记见 [docs/broadcast_spmc.md](docs/broadcast_spmc.md)。
 
 ## 构建与集成
 
@@ -50,8 +51,8 @@ target_link_libraries(app PRIVATE ckit::ckit)
 
 | 选项 | 默认值 | 说明 |
 |---|---|---|
-| `CKIT_BUILD_TESTS` | `ON` | 构建 17 个正确性与并发压力测试。 |
-| `CKIT_BUILD_BENCHMARKS` | `ON` | 构建 8 个微基准程序（强制开启 `-O3 -DNDEBUG`）。 |
+| `CKIT_BUILD_TESTS` | `ON` | 构建 18 个正确性与并发压力测试。 |
+| `CKIT_BUILD_BENCHMARKS` | `ON` | 构建 9 个微基准程序（强制开启 `-O3 -DNDEBUG`）。 |
 | `CKIT_SANITIZER` | 空 | 可选 `thread`、`address`、`undefined` 或 `address,undefined`。 |
 
 ```bash
@@ -70,11 +71,11 @@ cmake --build build-asan -j && ctest --test-dir build-asan --output-on-failure
 
 | 验证项 | 覆盖范围 | 结果 |
 |---|---|---|
-| GCC 11.4（Release） | 全部测试 | **17 / 17 通过** |
-| Clang 14 + libstdc++ | 全部测试 | **17 / 17 通过** |
-| ASan + UBSan | 全部测试 | **17 / 17 通过（零告警）** |
-| TSan | 全部测试 | **17 / 17 通过（零数据竞争）** |
-| GenMC 0.10 | 7 个协议模型 | **7 / 7 验证通过** |
+| GCC 11.4（Release） | 全部测试 | **18 / 18 通过** |
+| Clang 14 + libstdc++ | 全部测试 | **18 / 18 通过** |
+| ASan + UBSan | 全部测试 | **18 / 18 通过（零告警）** |
+| TSan | 全部测试 | **18 / 18 通过（零数据竞争）** |
+| GenMC 0.10 | 11 个协议模型 | **11 / 11 验证通过** |
 
 GenMC 协议模型检验独立于 CTest 运行（需确保 `genmc` 在 `PATH` 中，或通过 `GENMC=/path/to/genmc` 指定）：
 
@@ -92,6 +93,7 @@ bash tests/genmc/run_all.sh
 |---|---|
 | SPSC（1P/1C，4096 槽） | rigtorp **1.90 ns/op**，boost **3.11 ns/op**，folly **3.27 ns/op**（5 次中位数） |
 | MPMC（4P/4C，4096 槽） | Vyukov **8.8 Mops/s**，rigtorp **8.5 Mops/s**，xenium **7.7 Mops/s** |
+| 广播 SPMC（1P/S，4096 槽） | 单线程 publish+consume 往返 **1.04 ns/msg**；1P/1S 发布 **~180 Mops/s**；1P/4S 发布 **~23 Mops/s**（交付 ~93 Mops/s） |
 | Chase-Lev（owner / +3 thief） | 单 owner 3.4–5.2 ns/op；叠加 3 thief 后 **73–86 ns/项** |
 | CCIA 队列（4P/4C） | 互斥+CV **346 ns/op**，双互斥 **266 ns/op**，无锁 **610–617 ns/op** |
 | CCIA 栈（4P/4C） | 互斥 **101 ns/op**，HP **131 ns/op**，`shared_ptr` **282 ns/op** |
@@ -131,16 +133,17 @@ bash tests/genmc/run_all.sh
 ├── LICENSES.md
 ├── docs/BUGFIXES.md              # 缺陷分析与修复记录
 ├── docs/my_pmr.md                # my_pmr 设计、契约与验证
+├── docs/broadcast_spmc.md        # broadcast_spmc 的 RC11 证明、验证与勘误注记
 ├── include/ckit/
-│   ├── ccia/  type_erasure/  pmr/  my_pmr/  spsc/  mpmc/
+│   ├── ccia/  type_erasure/  pmr/  my_pmr/  spsc/  mpmc/  broadcast_spmc/
 │   └── chase_lev/  reclamation/{ebr,hp,qsbr}/  threadpool/
 ├── tests/
 │   ├── test_utils.hpp            # 断言宏、线程辅助与看门狗
-│   ├── ccia/ ... threadpool/     # 分模块测试程序
-│   └── {reclamation,threadpool}/genmc/   # GenMC 协议模型
+│   ├── ccia/ ... broadcast_spmc/ ... threadpool/     # 分模块测试程序
+│   └── {reclamation,threadpool,broadcast_spmc}/genmc/   # GenMC 协议模型
 └── benchmarks/
     ├── bench_util.hpp
-    └── bench_{ccia,type_erasure,pmr,spsc,mpmc,chase_lev,reclamation,executor}.cpp
+    └── bench_{ccia,type_erasure,pmr,spsc,mpmc,broadcast_spmc,chase_lev,reclamation,executor}.cpp
 ```
 
 ## 约束与边界说明

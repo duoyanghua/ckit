@@ -28,6 +28,7 @@ ctest --test-dir build --output-on-failure
 | `ckit_test_my_pmr_lifecycle` | [`my_pmr/test_my_pmr_lifecycle.cpp`](my_pmr/test_my_pmr_lifecycle.cpp) | `shutdown()` 生命周期契约：正常释放后关闭、orphan 邮箱 drain 后关闭、重复 `shutdown()` 幂等。 |
 | `ckit_test_spsc` | [`spsc/test_spsc.cpp`](spsc/test_spsc.cpp) | 容量边界、FIFO 顺序、环形回绕、批量 push/pop、`consume_all`、`frontPtr`，以及 3 种实现各 20 万项 1P/1C 并发校验。 |
 | `ckit_test_mpmc` | [`mpmc/test_mpmc.cpp`](mpmc/test_mpmc.cpp) | 空/满边界、单线程 FIFO、3 种实现各 4P/4C（每生产者 2 万项）完整性与去重检测。 |
+| `ckit_test_broadcast_spmc` | [`broadcast_spmc/test_broadcast_spmc.cpp`](broadcast_spmc/test_broadcast_spmc.cpp) | 容量 `bit_ceil`、广播扇出、晚订阅、反压、环形回绕、`ack_batch` 分段确认、`Subscriber` 移动/RAII/`MaxConsumers`、`close` 排空（形态 A/B）；1P/4S 压测、动态订阅 churn、发布中途晚订阅（支持 `-DCKIT_BSPMC_N=...` 调整规模）。 |
 | `ckit_test_chase_lev` | [`chase_lev/test_chase_lev.cpp`](chase_lev/test_chase_lev.cpp) | owner 端 LIFO pop、thief 端 FIFO steal、动态扩容、空/满边界及 owner + 3 thief 不丢不重验证（支持 `-DCKIT_CHASE_N=...` 调整规模）。 |
 | `ckit_test_ebr` | [`reclamation/test_ebr.cpp`](reclamation/test_ebr.cpp) | Treiber 栈 + `ebr::guard_ptr`：受保护 pop、`reclaim()`、4 线程混合压测、纪元推进后残留对象有界性校验。 |
 | `ckit_test_hp` | [`reclamation/test_hp.cpp`](reclamation/test_hp.cpp) | 同款 Treiber 栈切换 `hp::hazard_pointer<>` / `hp::concurrent_ptr` / `hp::guard_ptr` 并发压测。 |
@@ -63,7 +64,7 @@ ctest --test-dir build-asan --output-on-failure
 
 ## GenMC 协议模型检验
 
-[`reclamation/genmc`](reclamation/genmc) 与 [`threadpool/genmc`](threadpool/genmc) 目录包含 7 个自包含并发协议模型，用于通过 [GenMC](https://plv.mpi-sws.org/genmc/) 0.10 进行无状态模型检验，验证核心同步协议在弱内存序下的正确性（运行时实现仍由单元测试与 Sanitizer 覆盖，两者互补）。
+[`reclamation/genmc`](reclamation/genmc)、[`threadpool/genmc`](threadpool/genmc) 与 [`broadcast_spmc/genmc`](broadcast_spmc/genmc) 目录包含 11 个自包含并发协议模型，用于通过 [GenMC](https://plv.mpi-sws.org/genmc/) 0.10 进行无状态模型检验，验证核心同步协议在弱内存序下的正确性（运行时实现仍由单元测试与 Sanitizer 覆盖，两者互补）。
 
 ```bash
 bash tests/genmc/run_all.sh
@@ -71,7 +72,7 @@ bash tests/genmc/run_all.sh
 genmc -- tests/reclamation/genmc/ebr_model.cpp
 ```
 
-全部 7 个模型均内置**反向变异开关**（注入内存序降级或校验缺失缺陷），用于验证模型本身具备检错能力：
+全部 11 个模型均内置**反向变异开关**（注入内存序降级或校验缺失缺陷），用于验证模型本身具备检错能力：
 
 | 模型文件 | 必须触发 GenMC 报错的变异宏 |
 |---|---|
@@ -82,8 +83,9 @@ genmc -- tests/reclamation/genmc/ebr_model.cpp
 | `qsbr_xenium_model.cpp` | `-DBUG_NO_OLD_EPOCH_CHECK` |
 | `notifier_model.cpp` | `-DWAITER_NO_FENCE`、`-DNOTIFIER_NO_FENCE` |
 | `inflight_model.cpp` | `-DADD_AFTER_SUB` |
+| `broadcast_spmc/genmc/`（`spmc_reuse/dekker/batch/close_model.cpp`） | `-DMUT_NO_FP`、`-DMUT_NO_FS`、`-DMUT_NO_W2_REREAD`（dekker）、`-DMUT_WADV_RELAXED`（batch）、`-DMUT_REVERSE_CLOSE_CHECK`、`-DMUT_CLOSE_RELAXED`（close）。另：reuse 的 `-DMUT_CAS_REL_ONLY` / `-DMUT_WUPD_RELAXED` 被 `subscribe()` 的 `seq_cst` fence 兜底，预期仍为 clean（见 `docs/broadcast_spmc.md` §9） |
 
-验证结果：7 个基准模型全部输出 `Verification complete. No errors were detected`；上述 14 个缺陷变异宏全部被 GenMC 检出并报告反例。
+验证结果：11 个基准模型全部输出 `Verification complete. No errors were detected`（BroadcastSPMC 四个模型的 clean 完整执行数分别为 99358 / 51080 / 5252 / 35）；上述 20 个缺陷变异宏全部被 GenMC 检出并报告反例。BroadcastSPMC 的四个模型使用 C++17 `inline` 变量并以 `--unroll=8` 界定重试循环，`run_all.sh` 已按目录自动传入对应编译/运行参数。
 
 ## 扩展测试
 
