@@ -4,7 +4,7 @@ Header-only C++20 并发与底层基础设施库，涵盖无锁并发容器、�
 
 各并发模块提供多种经典论文与工业界方案的对照实现，用于在统一测试与微基准框架下量化锁竞争、cache line 归属、内存序及回收策略的性能开销。全部组件已通过 **GCC / Clang** 双编译器构建、**ASan / UBSan / TSan** 动态检测；EBR、HP、QSBR、Executor 通知/在飞计数与 BroadcastSPMC 游标协议另经 **GenMC** 检验。
 
-`38 个头文件 · 18 个测试套件 · 9 个微基准 · 11 个 GenMC 协议模型`
+`38 个头文件 · 19 个测试套件 · 9 个微基准 · 11 个 GenMC 协议模型`
 
 ---
 
@@ -15,7 +15,7 @@ Header-only C++20 并发与底层基础设施库，涵盖无锁并发容器、�
 | [`ccia`](include/ckit/ccia) | 11 | 《C++ Concurrency in Action》第 6/7 章并发容器：互斥栈、两种互斥队列、查找表、链表；四种无锁栈（HP、`shared_ptr`、`atomic<shared_ptr>`、拆分引用计数）及两种无锁队列（单分支 push、helping）。 |
 | [`type_erasure`](include/ckit/type_erasure) | 4 | `MyFunction<R(Args...)>` 四种变体：可拷贝 / 仅移动 × 堆分配 / SBO（32 B）+ 运行期 `target<T>()`。 |
 | [`pmr`](include/ckit/pmr) | 2 | 多态内存资源体系：`memory_resource`、`monotonic_buffer_resource`、`unsynchronized_pool_resource`、`synchronized_pool_resource` 及 `polymorphic_allocator`。 |
-| [`my_pmr`](include/ckit/my_pmr) | 1 | 自研 PMR 内存池：每线程 TCB + 64 KiB chunk 位图快速路径、跨线程释放的 MPSC 邮箱、orphan/free arena 自适应回收、big-block 旁路及显式 `shutdown()` 生命周期契约。 |
+| [`my_pmr`](include/ckit/my_pmr) | 1 | 自研 PMR 内存池（v5）：每线程 TCB + 64 KiB chunk 位图快速路径、跨线程释放的 MPSC 邮箱（含 129 块 `empty()` 回收修复）、orphan/free arena 滑动窗口回收、big-block 旁路及显式 `shutdown()` 生命周期契约。 |
 | [`spsc`](include/ckit/spsc) | 4 | 三种有界 SPSC 环形队列：rigtorp/SPSCQueue、boost::lockfree::spsc_queue（核心实现）、folly::ProducerConsumerQueue。 |
 | [`mpmc`](include/ckit/mpmc) | 4 | 三种有界 MPMC 队列：Vyukov、rigtorp/MPMCQueue、xenium `vyukov_bounded_queue`。 |
 | [`broadcast_spmc`](include/ckit/broadcast_spmc) | 1 | 广播型 SPMC（Disruptor 独立游标）：单生产者发布、每个订阅者独立游标收全；冷路径 `seq_cst` fence（Dekker 三明治）保证动态订阅/注销不踩绕圈覆写，`Subscriber` RAII 自动注销。 |
@@ -51,7 +51,7 @@ target_link_libraries(app PRIVATE ckit::ckit)
 
 | 选项 | 默认值 | 说明 |
 |---|---|---|
-| `CKIT_BUILD_TESTS` | `ON` | 构建 18 个正确性与并发压力测试。 |
+| `CKIT_BUILD_TESTS` | `ON` | 构建 19 个正确性与并发压力测试。 |
 | `CKIT_BUILD_BENCHMARKS` | `ON` | 构建 9 个微基准程序（强制开启 `-O3 -DNDEBUG`）。 |
 | `CKIT_SANITIZER` | 空 | 可选 `thread`、`address`、`undefined` 或 `address,undefined`。 |
 
@@ -71,10 +71,10 @@ cmake --build build-asan -j && ctest --test-dir build-asan --output-on-failure
 
 | 验证项 | 覆盖范围 | 结果 |
 |---|---|---|
-| GCC 11.4（Release） | 全部测试 | **18 / 18 通过** |
-| Clang 14 + libstdc++ | 全部测试 | **18 / 18 通过** |
-| ASan + UBSan | 全部测试 | **18 / 18 通过（零告警）** |
-| TSan | 全部测试 | **18 / 18 通过（零数据竞争）** |
+| GCC 11.4（Release） | 全部测试 | **19 / 19 通过** |
+| Clang 14 + libstdc++ | 全部测试 | **19 / 19 通过** |
+| ASan + UBSan | 全部测试 | **19 / 19 通过（零告警）** |
+| TSan | 全部测试 | **19 / 19 通过（零数据竞争）** |
 | GenMC 0.10 | 11 个协议模型 | **11 / 11 验证通过** |
 
 GenMC 协议模型检验独立于 CTest 运行（需确保 `genmc` 在 `PATH` 中，或通过 `GENMC=/path/to/genmc` 指定）：
@@ -152,7 +152,7 @@ bash tests/genmc/run_all.sh
 * **头文件互斥：** `hp.hpp` 与 `hp_v2.hpp` 是同一套回收协议，接口接近但不完全兼容，不可在同一翻译单元中同时包含；`hp_v2` 采用 `deletable_obj_with_new_delete` 与裸 `std::atomic<T*>`（详见 [docs/BUGFIXES.md](docs/BUGFIXES.md) C3）。
 * **符号约定：** liburcu 风格 QSBR 导出全局 `rcu_*` 符号以保持与上游接口一致。
 * **架构假设：** 默认 cache line 大小为 64 字节（x86-64）；跨架构迁移需调整各模块对应的 `*_config.hpp`。
-* **my_pmr 生命周期：** `my_pmr<npools>` 的域由模板参数决定且进程级静态共享；`shutdown()` 只能在所有工作线程 join 且所有用户 block 已释放后调用，调用后继续使用该域属于未定义行为；空 chunk 会保留到 `shutdown()` 或自适应回收，RSS 不一定立即回落。
+* **my_pmr 生命周期：** `my_pmr<npools>` 的域由模板参数决定且进程级静态共享；`shutdown()` 只能在所有工作线程 join 且所有用户 block 已释放后调用，调用后继续使用该域属于未定义行为；空 chunk 会保留到 `shutdown()` 或经滑动窗口回收，RSS 不一定立即回落。
 * **定位声明：** 本仓库为并发机制验证与性能对照的实验性实现，不承诺与标准库或上游开源项目的 ABI 兼容。
 
 ## 许可证

@@ -26,6 +26,7 @@ ctest --test-dir build --output-on-failure
 | `ckit_test_my_pmr_adversarial` | [`my_pmr/test_my_pmr_adversarial.cpp`](my_pmr/test_my_pmr_adversarial.cpp) | owner 退出与远程释放并发、全 owner 退出后的 orphan 邮箱释放、零尺寸/大对齐、同一 block 多线程轮转释放。 |
 | `ckit_test_my_pmr_stress` | [`my_pmr/test_my_pmr_stress.cpp`](my_pmr/test_my_pmr_stress.cpp) | 8 线程混合 size class + 跨线程 free + big block + 线程 churn 的随机压力（支持 `<iters> <workers>` 调参）。 |
 | `ckit_test_my_pmr_lifecycle` | [`my_pmr/test_my_pmr_lifecycle.cpp`](my_pmr/test_my_pmr_lifecycle.cpp) | `shutdown()` 生命周期契约：正常释放后关闭、orphan 邮箱 drain 后关闭、重复 `shutdown()` 幂等。 |
+| `ckit_test_my_pmr_mailbox` | [`my_pmr/test_my_pmr_mailbox_reclaim.cpp`](my_pmr/test_my_pmr_mailbox_reclaim.cpp) | v5 邮箱回收回归：`wfcq_mailbox::empty()` 在 drain(128) 后恰好剩 1 个节点（129 块）时不得误判为空；127/128/129/130 边界与 129 块跨线程释放后单 chunk 复用。 |
 | `ckit_test_spsc` | [`spsc/test_spsc.cpp`](spsc/test_spsc.cpp) | 容量边界、FIFO 顺序、环形回绕、批量 push/pop、`consume_all`、`frontPtr`，以及 3 种实现各 20 万项 1P/1C 并发校验。 |
 | `ckit_test_mpmc` | [`mpmc/test_mpmc.cpp`](mpmc/test_mpmc.cpp) | 空/满边界、单线程 FIFO、3 种实现各 4P/4C（每生产者 2 万项）完整性与去重检测。 |
 | `ckit_test_broadcast_spmc` | [`broadcast_spmc/test_broadcast_spmc.cpp`](broadcast_spmc/test_broadcast_spmc.cpp) | 容量 `bit_ceil`、广播扇出、晚订阅、反压、环形回绕、`ack_batch` 分段确认、`Subscriber` 移动/RAII/`MaxConsumers`、`close` 排空（形态 A/B）；1P/4S 压测、动态订阅 churn、发布中途晚订阅（支持 `-DCKIT_BSPMC_N=...` 调整规模）。 |
