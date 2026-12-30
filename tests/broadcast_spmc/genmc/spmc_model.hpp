@@ -12,17 +12,23 @@
 //    "Mixed-size accesses"；改成 `bool subscribe(i64& start)` + 调用方自己持有
 //    i64 local_read，就没有结构体拷贝了。
 //
-//  与真头文件逐行对应（code/broadcast_spmc.hpp）：
-//    refresh_min_read_seq  52-62   ->  refresh_min_read_seq()
-//    unsubscribe           64-68   ->  unsubscribe()
-//    consume_all           114-141 ->  consume_all(local_read, fn, ack_batch)
-//    is_closed_and_drained 143-146 ->  is_closed_and_drained(local_read)
-//    subscribe             166-184 ->  subscribe(local_read)
-//    try_publish           186-198 ->  try_publish_idx()
-//    close                 200-202 ->  close_now()
+//  与真头文件逐行对应（include/ckit/broadcast_spmc/broadcast_spmc.hpp）：
+//    refresh_min_read_seq  57-73   ->  refresh_min_read_seq()
+//    unsubscribe           75-79   ->  unsubscribe()
+//    consume_all           126-153 ->  consume_all(local_read, fn, ack_batch)
+//    is_closed_and_drained 154-159 ->  is_closed_and_drained(local_read)
+//    subscribe             181-201 ->  subscribe(local_read)
+//    try_publish           203-215 ->  try_publish_idx()
+//    close                 216-218 ->  close_now()
 //
 //  槽位里的值 = 逻辑序号 seq；consume_all 断言 `slots[seq & mask] == seq`，
 //  槽位被绕圈覆写就会当场违反。
+//
+//  生命周期建模：模型始终模拟"非平凡析构 T"的路径（真头文件对 trivially
+//  destructible T 走 if constexpr 跳过析构）：refresh 在算出 min 游标后把
+//  [to_destroy, cached_min_read_seq) 的槽位标成 kDestroyed(-2)，消费端读到
+//  已析构的槽位或生产者覆盖活对象都会触发断言；GenMC 同时检查非原子析构写
+//  与订阅者读之间的数据竞争。
 //
 //  变异体（-D 打开，仅用于负向对照，不在真头文件里）：
 //    MUT_NO_FP           去掉 refresh 的 seq_cst 闸
@@ -56,9 +62,11 @@ constexpr i64 kMask = static_cast<i64>(kCap) - 1;
 
 inline std::atomic<i64> write_seq{0};
 inline i64 cached_min_read_seq = 0;
+inline i64 to_destroy = 0;  // 真头文件同名成员：已析构到的逻辑序号
 inline std::atomic<bool> closed{false};
 inline std::atomic<i64> cursor{-1};  // MaxConsumers = 1
-inline int slots[kCap] = {-1, -1};
+constexpr int kDestroyed = -2;      // 槽位没有存活对象（未构造或已析构）
+inline int slots[kCap] = {kDestroyed, kDestroyed};
 
 inline i64 refresh_min_read_seq(i64 w) {
 #ifndef MUT_NO_FP
@@ -68,6 +76,12 @@ inline i64 refresh_min_read_seq(i64 w) {
   const i64 r = cursor.load(std::memory_order_acquire);
   if (r >= 0 && r < min_seq) min_seq = r;
   cached_min_read_seq = min_seq;
+  while (to_destroy < cached_min_read_seq) {
+    const std::size_t i = static_cast<std::size_t>(to_destroy) & kMask;
+    assert(slots[i] == static_cast<int>(to_destroy));  // 析构的必须是这个活对象
+    slots[i] = kDestroyed;
+    ++to_destroy;
+  }
   return min_seq;
 }
 
@@ -79,6 +93,7 @@ inline bool try_publish_idx(int value) {
   if (w - cached_min_read_seq >= static_cast<i64>(kCap)) {
     if (w - refresh_min_read_seq(w) >= static_cast<i64>(kCap)) return false;
   }
+  assert(slots[static_cast<std::size_t>(w) & kMask] == kDestroyed);  // 覆盖前旧对象已析构
   slots[static_cast<std::size_t>(w) & kMask] = value;
   write_seq.store(w + 1, std::memory_order_release);
   return true;

@@ -16,6 +16,7 @@
 | `include/ckit/mpmc/mpmc_vyukov.hpp` | BSD-2-Clause | D. Vyukov，有界 MPMC 队列（1024cores） |
 | `include/ckit/mpmc/mpmc_xenium.hpp` | MIT | https://github.com/mpoeter/xenium |
 | `include/ckit/mpmc/mpmc_config.hpp` | MIT | 原创实现 |
+| `include/ckit/mpmc/mpmc_mine.hpp` | MIT | 原创实现（`mine_mpmc`，weak/strong 的 Vyukov 风格有界 MPMC） |
 | `include/ckit/broadcast_spmc/` | MIT | 原创实现（Disruptor 独立游标广播 SPMC，见 `docs/broadcast_spmc.md`） |
 | `include/ckit/chase_lev/chase_paper.hpp` | 未声明许可证（依据论文 Figure 1 实现） | Lê, Pop, Cohen, Zappa Nardelli, PPoPP 2013 |
 | `include/ckit/chase_lev/chase_taskflow.hpp` | MIT | https://github.com/taskflow/work-stealing-queue |

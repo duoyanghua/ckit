@@ -576,7 +576,17 @@ Wrel cursors_[0] = -1             // unsubscribe()
 
 本节只记录入库后的实测结果与勘误，不改写上文。
 
-- 已按 §7.2 实现四组 `tests/broadcast_spmc/genmc/` 模型（`--rc11 --unroll=8`，容量 2、MaxConsumers = 1），clean 完整执行数：reuse 99358、dekker 51080、batch 5252、close 35。变异开关 `MUT_NO_FP`、`MUT_NO_FS`、`MUT_NO_W2_REREAD`、`MUT_WADV_RELAXED`、`MUT_REVERSE_CLOSE_CHECK`、`MUT_CLOSE_RELAXED` 均使 GenMC 报错。
+- 已按 §7.2 实现四组 `tests/broadcast_spmc/genmc/` 模型（`--rc11 --unroll=8`，容量 2、MaxConsumers = 1），clean 完整执行数：reuse 14980、dekker 2668、batch 1031、close 35；模型同时模拟非平凡析构路径（见 §10）。变异开关 `MUT_NO_FP`、`MUT_NO_FS`、`MUT_NO_W2_REREAD`、`MUT_WADV_RELAXED`、`MUT_REVERSE_CLOSE_CHECK`、`MUT_CLOSE_RELAXED` 均使 GenMC 报错。
 - **§5.3 / §5.4 的归因需修正**：`subscribe()` 中 CAS 之后紧跟的 `atomic_thread_fence(seq_cst)` 同时是 acquire fence 与 release fence。按 C++ 的 atomic-fence 同步（release 写 → 任意内存序读读到该值 → 读 sequenced-before acquire fence）和 fence-atomic 同步（release fence → sequenced-before 任意内存序写 → acquire 读读到该值），CAS 的 `acquire` 与 `w2` 的 `release` 在这两条路径上都是冗余的。GenMC 中把 CAS 降为 release-only（`MUT_CAS_REL_ONLY`）或把 `w2` 写成 relaxed（`MUT_WUPD_RELAXED`）仍为 clean；只有去掉 fence（`MUT_NO_FS`）才会出错。因此 §7.2 中这两个变异体的预期应改为 CLEAN（fence 兜底），而不是 Non-atomic race。
 - §7.1 的“尚未实测”已过时：运行时测试（TSan / ASan+UBSan）与 GenMC 均已完成，结果见仓库 README 与 `tests/README.md`。
-- 代码与原文的若干差异：`subscribe()` 的 CAS 在代码中是 `acquire`（不是 `acq_rel`）；`try_publish_with()` 与 `Subscriber::valid()` 未实现（对应 `try_publish()` 与 `explicit operator bool()`）；容量可小于 16（`std::bit_ceil`，0→1、5→8）；`T` 只要求 trivially destructible，并不要求 trivially copyable。
+- 代码与原文的若干差异：`subscribe()` 的 CAS 在代码中是 `acquire`（不是 `acq_rel`）；`try_publish_with()` 与 `Subscriber::valid()` 未实现（对应 `try_publish()` 与 `explicit operator bool()`）；容量可小于 16（`std::bit_ceil`，0→1、5→8）；`T` 只要求 nothrow 析构（不再要求 trivially destructible，见 §10）。
+
+## 10. 生命周期管理更新（2026-12-30）
+
+从这一版起支持非平凡析构的 `T`（`static_assert(std::is_nothrow_destructible_v<T>)`；析构不抛异常是基本前提），不再把 `T` 限制为 trivially destructible：
+
+- 新增成员 `to_destroy`（尚未析构的最小逻辑序号），保持不变式 `cached_min_read_seq_ <= to_destroy <= write_seq_`。
+- `refresh_min_read_seq(w)` 在算出最小活跃游标 `min_seq` 后，把 `[to_destroy, min_seq)` 的槽位逐个 `~T()` 并推进 `to_destroy`（包在 `if constexpr (!std::is_trivially_destructible_v<T>)` 内，平凡析构类型完全跳过）。
+- `~BroadcastSPMC()` 销毁 `[to_destroy, write_seq_)` 中尚未回收的元素。析构要求无并发：所有 `Subscriber` 必须比队列先析构（原契约不变，否则 `Subscriber::reset()` 会访问已析构的队列）。
+- 安全性仍由原有 release/acquire 链保证：被析构的序号都小于所有活跃订阅者游标（游标只增；动态订阅者的起点 `w2` 不小于旧 `cached_min`，Dekker fence 保证它从 `w2` 开始而不会读到更早的槽位）；订阅者对这些槽位的最后一次读 happens-before 其 release 游标写，生产者在 `refresh_min_read_seq()` 里 acquire 读到该游标后才把它们列入回收。`ack_batch` 分段确认同理：游标按段推进，回收只发生在游标之前。
+- 验证：`ckit_test_broadcast_spmc` 新增 `Tracked` 析构计数用例（refresh 回收、队列析构排空、慢订阅者钉住、注销未读元素、`ack_batch`、`close`、晚订阅、`shared_ptr` 释放）与并发析构计数用例；GenMC 模型同步模拟析构——`refresh` 把回收的槽位标成 `kDestroyed`，`consume_all` 读到已析构槽位即断言失败、覆盖前要求旧槽位已析构。GCC 11.4 / Clang 14 / ASan+UBSan / TSan 下 20/20 通过。

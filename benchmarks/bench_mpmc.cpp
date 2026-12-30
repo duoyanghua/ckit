@@ -1,4 +1,5 @@
-// 4P/4C throughput of the three bounded MPMC queues.
+// 4P/4C throughput of the bounded MPMC queues.
+#include <ckit/mpmc/mpmc_mine.hpp>
 #include <ckit/mpmc/mpmc_rigtorp.hpp>
 #include <ckit/mpmc/mpmc_vyukov.hpp>
 #include <ckit/mpmc/mpmc_xenium.hpp>
@@ -82,6 +83,20 @@ int main() {
 
   run_case<mpmc::xenium::vyukov_bounded_queue<int>>(
       "mpmc::xenium::vyukov_bounded_queue",
+      [](auto& q, int v) {
+        while (!q.try_push_strong(v)) std::this_thread::yield();
+      },
+      [](auto& q, int& v) { return q.try_pop_strong(v); });
+
+  run_case<mpmc::mine_mpmc<int>>(
+      "mpmc::mine_mpmc (weak try_push/try_pop)",
+      [](auto& q, int v) {
+        while (!q.try_push(v)) std::this_thread::yield();
+      },
+      [](auto& q, int& v) { return q.try_pop(v); });
+
+  run_case<mpmc::mine_mpmc<int>>(
+      "mpmc::mine_mpmc (strong)",
       [](auto& q, int v) {
         while (!q.try_push_strong(v)) std::this_thread::yield();
       },

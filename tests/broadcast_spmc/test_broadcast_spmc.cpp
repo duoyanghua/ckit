@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -47,6 +48,31 @@ struct Pair2 {
   int b;
   Pair2(int x, int y) noexcept : a(x), b(y) {}
 };
+
+// Non-trivially destructible payload: the queue must destroy every element
+// exactly once, either when a cursor passes it (producer refresh) or when the
+// queue itself is destroyed.
+struct Tracked {
+  static std::atomic<int> live;
+  static std::atomic<int> destroyed;
+  int v;
+  explicit Tracked(int x) noexcept : v(x) { live.fetch_add(1, std::memory_order_relaxed); }
+  Tracked(const Tracked& o) noexcept : v(o.v) { live.fetch_add(1, std::memory_order_relaxed); }
+  Tracked(Tracked&& o) noexcept : v(o.v) { live.fetch_add(1, std::memory_order_relaxed); }
+  Tracked& operator=(const Tracked&) = default;
+  Tracked& operator=(Tracked&&) = default;
+  ~Tracked() noexcept {
+    live.fetch_sub(1, std::memory_order_relaxed);
+    destroyed.fetch_add(1, std::memory_order_relaxed);
+  }
+};
+std::atomic<int> Tracked::live{0};
+std::atomic<int> Tracked::destroyed{0};
+
+void reset_tracked() {
+  Tracked::live.store(0, std::memory_order_relaxed);
+  Tracked::destroyed.store(0, std::memory_order_relaxed);
+}
 
 // ---------------------------------------------------------------------------
 // Capacity: the constructor rounds up to a power of two via std::bit_ceil.
@@ -349,6 +375,164 @@ void test_types() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Element lifecycle: destruction happens in the producer's wrap refresh (up to
+// the min cursor) and in ~BroadcastSPMC for whatever is still live.
+// ---------------------------------------------------------------------------
+void test_lifecycle() {
+  section("lifecycle");
+  {
+    // wrap: refresh observes min == 8, destroys 0..7, then constructs 8
+    reset_tracked();
+    {
+      ob::BroadcastSPMC<Tracked> q(8);
+      auto s = q.subscribe();
+      for (int i = 0; i < 8; ++i) CKIT_CHECK(q.try_publish(i));
+      CKIT_CHECK_EQ(Tracked::live.load(), 8);
+      int cnt = 0;
+      const std::size_t n = s.consume_all([&](const Tracked& t) {
+        CKIT_CHECK_EQ(t.v, cnt);
+        ++cnt;
+      });
+      CKIT_CHECK_EQ(n, std::size_t{8});
+      CKIT_CHECK_EQ(Tracked::live.load(), 8);  // consuming does not destroy
+      CKIT_CHECK_EQ(Tracked::destroyed.load(), 0);
+      CKIT_CHECK(q.try_publish(8));
+      CKIT_CHECK_EQ(Tracked::destroyed.load(), 8);
+      CKIT_CHECK_EQ(Tracked::live.load(), 1);
+    }  // ~Subscriber, then ~BroadcastSPMC destroys the remaining element 8
+    CKIT_CHECK_EQ(Tracked::live.load(), 0);
+    CKIT_CHECK_EQ(Tracked::destroyed.load(), 9);
+  }
+  {
+    // destructor drains elements that were never recycled
+    reset_tracked();
+    {
+      ob::BroadcastSPMC<Tracked> q(4);
+      auto s = q.subscribe();
+      for (int i = 0; i < 3; ++i) CKIT_CHECK(q.try_publish(i));
+      CKIT_CHECK_EQ(Tracked::live.load(), 3);
+    }
+    CKIT_CHECK_EQ(Tracked::live.load(), 0);
+    CKIT_CHECK_EQ(Tracked::destroyed.load(), 3);
+  }
+  {
+    // a slow subscriber pins the elements: nothing is destroyed until it reads
+    reset_tracked();
+    {
+      ob::BroadcastSPMC<Tracked> q(4);
+      auto s1 = q.subscribe();
+      auto s2 = q.subscribe();
+      for (int i = 0; i < 4; ++i) CKIT_CHECK(q.try_publish(i));
+      CKIT_CHECK_EQ(s1.consume_all([](const Tracked&) {}), std::size_t{4});
+      CKIT_CHECK(!q.try_publish(4));  // full: s2 is still at 0
+      CKIT_CHECK_EQ(Tracked::live.load(), 4);
+      CKIT_CHECK_EQ(Tracked::destroyed.load(), 0);
+      CKIT_CHECK_EQ(s2.consume_all([](const Tracked&) {}), std::size_t{4});
+      CKIT_CHECK(q.try_publish(4));  // refresh destroys 0..3, then constructs 4
+      CKIT_CHECK_EQ(Tracked::destroyed.load(), 4);
+      CKIT_CHECK_EQ(Tracked::live.load(), 1);
+    }
+    CKIT_CHECK_EQ(Tracked::live.load(), 0);
+  }
+  {
+    // unsubscribing with unread elements: the next publish recycles them
+    reset_tracked();
+    {
+      ob::BroadcastSPMC<Tracked> q(4);
+      auto s = q.subscribe();
+      for (int i = 0; i < 4; ++i) CKIT_CHECK(q.try_publish(i));
+      CKIT_CHECK_EQ(Tracked::live.load(), 4);
+      s.reset();
+      CKIT_CHECK(q.try_publish(4));  // no active subscriber: min = w = 4
+      CKIT_CHECK_EQ(Tracked::destroyed.load(), 4);
+      CKIT_CHECK_EQ(Tracked::live.load(), 1);
+    }
+    CKIT_CHECK_EQ(Tracked::live.load(), 0);
+  }
+  {
+    // ack_batch path: cursor advances mid-batch, destruction follows the min cursor
+    reset_tracked();
+    {
+      ob::BroadcastSPMC<Tracked> q(8);
+      auto s = q.subscribe();
+      for (int i = 0; i < 8; ++i) CKIT_CHECK(q.try_publish(i));
+      int cnt = 0;
+      const std::size_t n = s.consume_all(
+          [&](const Tracked& t) {
+            CKIT_CHECK_EQ(t.v, cnt);
+            ++cnt;
+          },
+          3);
+      CKIT_CHECK_EQ(n, std::size_t{8});
+      CKIT_CHECK(q.try_publish(8));
+      CKIT_CHECK_EQ(Tracked::destroyed.load(), 8);
+      CKIT_CHECK_EQ(Tracked::live.load(), 1);
+    }
+    CKIT_CHECK_EQ(Tracked::live.load(), 0);
+  }
+  {
+    // close: no further publish, so live elements wait for ~BroadcastSPMC
+    reset_tracked();
+    {
+      ob::BroadcastSPMC<Tracked> q(8);
+      auto s = q.subscribe();
+      for (int i = 0; i < 3; ++i) CKIT_CHECK(q.try_publish(i));
+      q.close();
+      std::size_t cnt = 0;
+      while (!s.is_closed_and_drained()) {
+        cnt += s.consume_all([](const Tracked&) {});
+      }
+      CKIT_CHECK_EQ(cnt, std::size_t{3});
+      CKIT_CHECK_EQ(Tracked::live.load(), 3);
+    }
+    CKIT_CHECK_EQ(Tracked::live.load(), 0);
+    CKIT_CHECK_EQ(Tracked::destroyed.load(), 3);
+  }
+  {
+    // late subscriber: both cursors must pass 0..3 before they are destroyed
+    reset_tracked();
+    {
+      ob::BroadcastSPMC<Tracked> q(4);
+      auto s1 = q.subscribe();
+      for (int i = 0; i < 2; ++i) CKIT_CHECK(q.try_publish(i));
+      CKIT_CHECK_EQ(s1.consume_all([](const Tracked&) {}), std::size_t{2});
+      auto s2 = q.subscribe();  // starts at 2
+      CKIT_CHECK(static_cast<bool>(s2));
+      for (int i = 2; i < 4; ++i) CKIT_CHECK(q.try_publish(i));
+      int cnt = 0;
+      CKIT_CHECK_EQ(s2.consume_all([&](const Tracked& t) {
+        CKIT_CHECK_EQ(t.v, 2 + cnt);
+        ++cnt;
+      }), std::size_t{2});
+      // s1 has not read 2,3 yet, so nothing in 0..3 may be destroyed
+      CKIT_CHECK_EQ(Tracked::destroyed.load(), 0);
+      CKIT_CHECK_EQ(s1.consume_all([](const Tracked&) {}), std::size_t{2});
+      CKIT_CHECK(q.try_publish(4));  // min is now 4; refresh destroys 0..3
+      CKIT_CHECK_EQ(Tracked::destroyed.load(), 4);
+      CKIT_CHECK_EQ(Tracked::live.load(), 1);
+    }
+    CKIT_CHECK_EQ(Tracked::live.load(), 0);
+    CKIT_CHECK_EQ(Tracked::destroyed.load(), 5);
+  }
+  {
+    // move-only / shared ownership payload: the destructor releases the slot
+    std::weak_ptr<int> weak;
+    {
+      ob::BroadcastSPMC<std::shared_ptr<int>> q(4);
+      auto s = q.subscribe();
+      auto p = std::make_shared<int>(42);
+      weak = p;
+      CKIT_CHECK(q.try_publish(std::move(p)));
+      int seen = 0;
+      CKIT_CHECK_EQ(s.consume_all([&](const std::shared_ptr<int>& x) { seen = *x; }), std::size_t{1});
+      CKIT_CHECK_EQ(seen, 42);
+      CKIT_CHECK(!weak.expired());  // still owned by the ring
+    }
+    CKIT_CHECK(weak.expired());  // ~BroadcastSPMC released it
+  }
+}
+
 void test_close() {
   section("close");
   {
@@ -644,6 +828,53 @@ void test_threaded_late_subscriber() {
   CKIT_CHECK_EQ(late_first.load() + late_count.load(), kN);
 }
 
+void test_threaded_lifecycle() {
+  section("threaded: lifecycle");
+  const u64 kN = CKIT_BSPMC_N / 4;
+  using Q = ob::BroadcastSPMC<Tracked, 8>;
+  reset_tracked();
+  {
+    Q q(8);
+    std::vector<Q::Subscriber> subs;
+    subs.reserve(2);
+    subs.push_back(q.subscribe());
+    subs.push_back(q.subscribe());
+
+    std::atomic<bool> ok{true};
+    std::vector<std::thread> consumers;
+    for (int i = 0; i < 2; ++i) {
+      consumers.emplace_back([&, i] {
+        u64 expect = 0;
+        Q::Subscriber& s = subs[static_cast<std::size_t>(i)];
+        const std::size_t ack = (i == 0) ? 0 : 64;
+        while (!s.is_closed_and_drained()) {
+          const std::size_t n = s.consume_all(
+              [&](const Tracked& t) {
+                if (t.v != static_cast<int>(expect)) ok.store(false, std::memory_order_relaxed);
+                ++expect;
+              },
+              ack);
+          if (n == 0) std::this_thread::yield();
+        }
+        if (expect != kN) ok.store(false, std::memory_order_relaxed);
+      });
+    }
+
+    std::thread producer([&] {
+      for (u64 i = 0; i < kN; ++i) {
+        while (!q.try_publish(static_cast<int>(i))) cpu_relax();
+      }
+      q.close();
+    });
+
+    producer.join();
+    for (auto& t : consumers) t.join();
+    CKIT_CHECK(ok.load());
+  }
+  CKIT_CHECK_EQ(Tracked::live.load(), 0);
+  CKIT_CHECK_EQ(Tracked::destroyed.load(), static_cast<int>(kN));
+}
+
 }  // namespace
 
 int main() {
@@ -659,6 +890,7 @@ int main() {
   test_ack_batch();
   test_subscriber_lifetime();
   test_types();
+  test_lifecycle();
   test_close();
 
   test_threaded_broadcast();
@@ -666,6 +898,7 @@ int main() {
   test_threaded_dynamic();
   test_threaded_close();
   test_threaded_late_subscriber();
+  test_threaded_lifecycle();
 
   return finish();
 }

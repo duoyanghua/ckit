@@ -3,7 +3,6 @@
 
 #include <array>
 #include <atomic>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -11,6 +10,7 @@
 #include <type_traits>
 #include <utility>
 #include <cassert>
+#include <bit>
 
 
 
@@ -26,7 +26,7 @@ namespace ob {
 
 template <typename T, size_t MaxConsumers = 8, class Allocator = std::allocator<T>>
 class BroadcastSPMC : private Allocator {
-    static_assert(std::is_trivially_destructible_v<T>);
+    static_assert(std::is_nothrow_destructible_v<T>);
     static_assert(MaxConsumers >= 1, "MaxConsumers must be >= 1");
 
     static constexpr size_t kCacheLine = 64;
@@ -36,12 +36,13 @@ class BroadcastSPMC : private Allocator {
         std::atomic<int64_t> seq{kInactive};
     };
 
+private:
     // 数组长度 2^n，掩码 替代 取模，
-    size_t cap_ = 0;
     size_t mask_ = 0;
     T* slots_;
     // 索引单调无界 映射到 有界环形数组，
     alignas(kCacheLine) std::atomic<int64_t> write_seq_{0};
+    int64_t to_destroy{0};
     int64_t cached_min_read_seq_{0};
 
     alignas(kCacheLine) std::atomic<bool> closed_{false};
@@ -51,6 +52,9 @@ class BroadcastSPMC : private Allocator {
 private:
 
     // 传入当前的 写者索引 的值，更新 cached_min_read_seq_ 并返回值，
+    // 即使动态订阅导致 cached_min_read_seq_ 暂时回退，也不会双重析构或覆写活对象：
+    // to_destroy 单调不减，每次更新 cached_min_read_seq_ 后都会立刻推进到 max(to_destroy, cached_min_read_seq_)，
+    // 因此全程恒有 cached_min_read_seq_ <= to_destroy <= write_seq_
     int64_t refresh_min_read_seq(int64_t w) noexcept {
         // 与 subscribe() 中的 seq_cst 屏障配对（Dekker 模式），保证动态订阅不丢失同步
         std::atomic_thread_fence(std::memory_order_seq_cst);
@@ -60,6 +64,12 @@ private:
             if (r >= 0 && r < min_seq) min_seq = r;
         }
         cached_min_read_seq_ = min_seq;
+        if constexpr(!std::is_trivially_destructible_v<T>) {
+            while(to_destroy < cached_min_read_seq_) {
+                slots_[static_cast<size_t>(to_destroy) & mask_].~T();
+                to_destroy++;
+            }
+        }
         return min_seq;
     }
 
@@ -152,8 +162,8 @@ public:
 
 public:
     explicit BroadcastSPMC(size_t capacity = 65536, const Allocator & Alloc = Allocator())
-        : Allocator{Alloc}, cap_(std::bit_ceil(capacity)), mask_(cap_ - 1) {
-            slots_ = std::allocator_traits<Allocator>::allocate(static_cast<Allocator&>(*this), cap_);
+        : Allocator{Alloc}, mask_(std::bit_ceil(capacity) - 1) {
+            slots_ = std::allocator_traits<Allocator>::allocate(static_cast<Allocator&>(*this), mask_ + 1);
             assert(reinterpret_cast<size_t>(slots_) % alignof(T) == 0);
         }
 
@@ -161,7 +171,11 @@ public:
     BroadcastSPMC& operator=(const BroadcastSPMC&) = delete;
 
     ~BroadcastSPMC() {
-        std::allocator_traits<Allocator>::deallocate(static_cast<Allocator&>(*this),slots_ , cap_);
+        if constexpr(!std::is_trivially_destructible_v<T>) {
+            int64_t w = write_seq_.load(std::memory_order_relaxed);
+            for (int64_t i = to_destroy; i < w; ++i) slots_[static_cast<size_t>(i) & mask_].~T();
+        }
+        std::allocator_traits<Allocator>::deallocate(static_cast<Allocator&>(*this),slots_ , mask_ + 1);
     }
 
 public:
@@ -170,14 +184,15 @@ public:
             if (cursors_[i].seq.load(std::memory_order_relaxed) != kInactive) continue;
             int64_t expected = kInactive;
             int64_t w1 = write_seq_.load(std::memory_order_relaxed);
-            // cas成功序可以是 acquire 即可，成功路径跟着 seq_cst fence，
+            // cas成功序可以是 acquire 即可，成功路径跟着 seq_cst fence，甚至fence提供acquire
             if (cursors_[i].seq.compare_exchange_strong(
                     expected, w1, std::memory_order_acquire, std::memory_order_relaxed)) {
                 std::atomic_thread_fence(std::memory_order_seq_cst);
                 // relaxed读即可，消费函数 consume_all 会建立同步，
                 int64_t w2 = write_seq_.load(std::memory_order_relaxed);
                 if (w2 != w1) {
-                    cursors_[i].seq.store(w2, std::memory_order_release);  // release才不会切断链，
+                    // release才不会切断链，但fence已经提供release，
+                    cursors_[i].seq.store(w2, std::memory_order_release);
                 }
                 return Subscriber(this, static_cast<int>(i), w2);
             }
@@ -189,8 +204,8 @@ public:
     bool try_publish(Args&&... args) noexcept {
         static_assert(std::is_nothrow_constructible_v<T, Args &&...>);
         const int64_t w = write_seq_.load(std::memory_order_relaxed);
-        if (w - cached_min_read_seq_ >= static_cast<int64_t>(cap_)) {
-            if (w - refresh_min_read_seq(w) >= static_cast<int64_t>(cap_)) {
+        if (w - cached_min_read_seq_ >= static_cast<int64_t>(mask_ + 1)) {
+            if (w - refresh_min_read_seq(w) >= static_cast<int64_t>(mask_ + 1)) {
                 return false;
             }
         }
@@ -203,7 +218,7 @@ public:
         closed_.store(true, std::memory_order_release);
     }
 
-    size_t capacity() const noexcept { return cap_; }
+    size_t capacity() const noexcept { return mask_ + 1; }
 };
 
 } // namespace ob

@@ -32,21 +32,23 @@ for b in build/benchmarks/ckit_bench_*; do "$b"; done
 
 | 实现 | Mops/s | ns/op |
 |---|---:|---:|
-| `mpmc::vyukov::mpmc_bounded_queue` | 8.79 | 113.8 |
-| `mpmc::rigtorp::Queue` | 8.45 | 118.4 |
-| `mpmc::xenium::vyukov_bounded_queue` | 7.74 | 129.1 |
+| `mpmc::vyukov::mpmc_bounded_queue` | 8.78 | 113.8 |
+| `mpmc::rigtorp::Queue` | 8.48 | 118.0 |
+| `mpmc::xenium::vyukov_bounded_queue` | 7.95 | 125.9 |
+| `mpmc::mine_mpmc`（weak `try_push/try_pop`） | 8.44 | 118.5 |
+| `mpmc::mine_mpmc`（strong） | 7.72 | 129.6 |
 
-**分析：** 三种实现收敛于同一量级，性能瓶颈集中在全局序列号/位置计数器上的 cache line 争用；`xenium` 的 strong `try_*` 语义额外包含 pending ticket 校验，吞吐略低。
+**分析：** 三种参考实现与 `mine_mpmc` 的 weak 路径收敛于同一量级，性能瓶颈集中在全局序列号/位置计数器上的 cache line 争用；`xenium` 的 strong `try_*` 语义额外包含 pending ticket 校验，吞吐略低。`mine_mpmc` 的 strong 路径在失败分支额外读取对端游标（跨端缓存行流量），比 weak 路径低约 8%。
 
 ### 3. 广播型 SPMC（BroadcastSPMC，1P/S，容量 4096，100 万项）
 
 | 场景 | 发布 Mops/s | 交付 Mops/s | 发布 ns/msg |
 |---|---:|---:|---:|
-| 单线程 publish+consume 往返 | ~960 | — | ~1.04 |
-| 1P/1S，`ack_batch=0` | ~180 | ~180 | ~5.5 |
-| 1P/2S，`ack_batch=0` | ~78 | ~157 | ~12.8 |
-| 1P/4S，`ack_batch=0` | ~23 | ~93 | ~43 |
-| 1P/4S，`ack_batch=64` | ~23 | ~91 | ~46 |
+| 单线程 publish+consume 往返 | ~1000 | — | ~1.0 |
+| 1P/1S，`ack_batch=0` | ~155 | ~155 | ~6.5 |
+| 1P/2S，`ack_batch=0` | ~80 | ~160 | ~12.6 |
+| 1P/4S，`ack_batch=0` | ~24 | ~95 | ~42 |
+| 1P/4S，`ack_batch=64` | ~24 | ~95 | ~41 |
 
 **分析：** 单线程无跨核流量时 publish+consume 往返约 1 ns/msg；加入订阅者后瓶颈转移到生产者与各订阅者之间的槽位缓存行传递，订阅者越多（每个订阅者都要收全）生产者的有效发布速率越低，但总交付量随订阅者近似线性放大。1P/2S + `ack_batch=64` 在共享虚拟机上波动极大（多次运行落在约 170–950 Mops/s），属调度/缓存效应，不宜作为结论。表中取 5 次运行的中位数或代表值。
 

@@ -4,7 +4,7 @@ Header-only C++20 并发与底层基础设施库，涵盖无锁并发容器、�
 
 各并发模块提供多种经典论文与工业界方案的对照实现，用于在统一测试与微基准框架下量化锁竞争、cache line 归属、内存序及回收策略的性能开销。全部组件已通过 **GCC / Clang** 双编译器构建、**ASan / UBSan / TSan** 动态检测；EBR、HP、QSBR、Executor 通知/在飞计数与 BroadcastSPMC 游标协议另经 **GenMC** 检验。
 
-`38 个头文件 · 19 个测试套件 · 9 个微基准 · 11 个 GenMC 协议模型`
+`39 个头文件 · 20 个测试套件 · 9 个微基准 · 11 个 GenMC 协议模型`
 
 ---
 
@@ -17,7 +17,7 @@ Header-only C++20 并发与底层基础设施库，涵盖无锁并发容器、�
 | [`pmr`](include/ckit/pmr) | 2 | 多态内存资源体系：`memory_resource`、`monotonic_buffer_resource`、`unsynchronized_pool_resource`、`synchronized_pool_resource` 及 `polymorphic_allocator`。 |
 | [`my_pmr`](include/ckit/my_pmr) | 1 | 自研 PMR 内存池（v5）：每线程 TCB + 64 KiB chunk 位图快速路径、跨线程释放的 MPSC 邮箱（含 129 块 `empty()` 回收修复）、orphan/free arena 滑动窗口回收、big-block 旁路及显式 `shutdown()` 生命周期契约。 |
 | [`spsc`](include/ckit/spsc) | 4 | 三种有界 SPSC 环形队列：rigtorp/SPSCQueue、boost::lockfree::spsc_queue（核心实现）、folly::ProducerConsumerQueue。 |
-| [`mpmc`](include/ckit/mpmc) | 4 | 三种有界 MPMC 队列：Vyukov、rigtorp/MPMCQueue、xenium `vyukov_bounded_queue`。 |
+| [`mpmc`](include/ckit/mpmc) | 5 | 三种有界 MPMC 队列：Vyukov、rigtorp/MPMCQueue、xenium `vyukov_bounded_queue`，以及自研 `mine_mpmc`（每槽 `seq_`，weak/strong `try_push/try_pop`）。 |
 | [`broadcast_spmc`](include/ckit/broadcast_spmc) | 1 | 广播型 SPMC（Disruptor 独立游标）：单生产者发布、每个订阅者独立游标收全；冷路径 `seq_cst` fence（Dekker 三明治）保证动态订阅/注销不踩绕圈覆写，`Subscriber` RAII 自动注销。 |
 | [`chase_lev`](include/ckit/chase_lev) | 5 | Chase-Lev 任务窃取双端队列：论文原版（Lê et al. 2013）、Taskflow Bounded/Unbounded WSQ、charlietsao、xenium。 |
 | [`reclamation`](include/ckit/reclamation) | 5 | 安全内存回收：三纪元 EBR、风险指针（`hp.hpp` 与偏特化改写 `hp_v2.hpp`）、liburcu 风格与 xenium 风格 QSBR。 |
@@ -51,7 +51,7 @@ target_link_libraries(app PRIVATE ckit::ckit)
 
 | 选项 | 默认值 | 说明 |
 |---|---|---|
-| `CKIT_BUILD_TESTS` | `ON` | 构建 19 个正确性与并发压力测试。 |
+| `CKIT_BUILD_TESTS` | `ON` | 构建 20 个正确性与并发压力测试。 |
 | `CKIT_BUILD_BENCHMARKS` | `ON` | 构建 9 个微基准程序（强制开启 `-O3 -DNDEBUG`）。 |
 | `CKIT_SANITIZER` | 空 | 可选 `thread`、`address`、`undefined` 或 `address,undefined`。 |
 
@@ -71,10 +71,10 @@ cmake --build build-asan -j && ctest --test-dir build-asan --output-on-failure
 
 | 验证项 | 覆盖范围 | 结果 |
 |---|---|---|
-| GCC 11.4（Release） | 全部测试 | **19 / 19 通过** |
-| Clang 14 + libstdc++ | 全部测试 | **19 / 19 通过** |
-| ASan + UBSan | 全部测试 | **19 / 19 通过（零告警）** |
-| TSan | 全部测试 | **19 / 19 通过（零数据竞争）** |
+| GCC 11.4（Release） | 全部测试 | **20 / 20 通过** |
+| Clang 14 + libstdc++ | 全部测试 | **20 / 20 通过** |
+| ASan + UBSan | 全部测试 | **20 / 20 通过（零告警）** |
+| TSan | 全部测试 | **20 / 20 通过（零数据竞争）** |
 | GenMC 0.10 | 11 个协议模型 | **11 / 11 验证通过** |
 
 GenMC 协议模型检验独立于 CTest 运行（需确保 `genmc` 在 `PATH` 中，或通过 `GENMC=/path/to/genmc` 指定）：
@@ -92,8 +92,8 @@ bash tests/genmc/run_all.sh
 | 基准项 | 关键指标 |
 |---|---|
 | SPSC（1P/1C，4096 槽） | rigtorp **1.90 ns/op**，boost **3.11 ns/op**，folly **3.27 ns/op**（5 次中位数） |
-| MPMC（4P/4C，4096 槽） | Vyukov **8.8 Mops/s**，rigtorp **8.5 Mops/s**，xenium **7.7 Mops/s** |
-| 广播 SPMC（1P/S，4096 槽） | 单线程 publish+consume 往返 **1.04 ns/msg**；1P/1S 发布 **~180 Mops/s**；1P/4S 发布 **~23 Mops/s**（交付 ~93 Mops/s） |
+| MPMC（4P/4C，4096 槽） | Vyukov **8.8 Mops/s**，rigtorp **8.5 Mops/s**，xenium **8.0 Mops/s**，mine-weak **8.4 Mops/s**，mine-strong **7.7 Mops/s** |
+| 广播 SPMC（1P/S，4096 槽） | 单线程 publish+consume 往返 **~1.0 ns/msg**；1P/1S 发布 **~150–230 Mops/s**；1P/4S 发布 **~23–27 Mops/s**（交付 ~90–97 Mops/s） |
 | Chase-Lev（owner / +3 thief） | 单 owner 3.4–5.2 ns/op；叠加 3 thief 后 **73–86 ns/项** |
 | CCIA 队列（4P/4C） | 互斥+CV **346 ns/op**，双互斥 **266 ns/op**，无锁 **610–617 ns/op** |
 | CCIA 栈（4P/4C） | 互斥 **101 ns/op**，HP **131 ns/op**，`shared_ptr` **282 ns/op** |
@@ -149,6 +149,8 @@ bash tests/genmc/run_all.sh
 ## 约束与边界说明
 
 * **类型约束：** 部分实现存在编译期前提（如 `mpmc::rigtorp` 要求 `noexcept` 移动/拷贝赋值，`chase::paper` 要求可平凡复制，`pmr` 要求内存资源生命周期长于分配对象），均已通过 `static_assert` 在编译期强制校验。
+* **`mpmc::mine_mpmc` 的 weak / strong：** `try_push/try_pop` 默认走 weak 分支（可能假满 / 假空，调用方须重试）；`try_push_strong/try_pop_strong` 额外读取对端游标给出精确判定。两者返回值均可被调用方保守处理；`T` 要求 nothrow 构造 / 移动赋值 / 析构。
+* **`broadcast_spmc` 生命周期：** `T` 需 nothrow 析构；元素由生产者在追尾刷新时按最小游标回收析构，剩余元素在队列析构时回收，`Subscriber` 须先于队列析构。
 * **头文件互斥：** `hp.hpp` 与 `hp_v2.hpp` 是同一套回收协议，接口接近但不完全兼容，不可在同一翻译单元中同时包含；`hp_v2` 采用 `deletable_obj_with_new_delete` 与裸 `std::atomic<T*>`（详见 [docs/BUGFIXES.md](docs/BUGFIXES.md) C3）。
 * **符号约定：** liburcu 风格 QSBR 导出全局 `rcu_*` 符号以保持与上游接口一致。
 * **架构假设：** 默认 cache line 大小为 64 字节（x86-64）；跨架构迁移需调整各模块对应的 `*_config.hpp`。

@@ -29,7 +29,8 @@ ctest --test-dir build --output-on-failure
 | `ckit_test_my_pmr_mailbox` | [`my_pmr/test_my_pmr_mailbox_reclaim.cpp`](my_pmr/test_my_pmr_mailbox_reclaim.cpp) | v5 邮箱回收回归：`wfcq_mailbox::empty()` 在 drain(128) 后恰好剩 1 个节点（129 块）时不得误判为空；127/128/129/130 边界与 129 块跨线程释放后单 chunk 复用。 |
 | `ckit_test_spsc` | [`spsc/test_spsc.cpp`](spsc/test_spsc.cpp) | 容量边界、FIFO 顺序、环形回绕、批量 push/pop、`consume_all`、`frontPtr`，以及 3 种实现各 20 万项 1P/1C 并发校验。 |
 | `ckit_test_mpmc` | [`mpmc/test_mpmc.cpp`](mpmc/test_mpmc.cpp) | 空/满边界、单线程 FIFO、3 种实现各 4P/4C（每生产者 2 万项）完整性与去重检测。 |
-| `ckit_test_broadcast_spmc` | [`broadcast_spmc/test_broadcast_spmc.cpp`](broadcast_spmc/test_broadcast_spmc.cpp) | 容量 `bit_ceil`、广播扇出、晚订阅、反压、环形回绕、`ack_batch` 分段确认、`Subscriber` 移动/RAII/`MaxConsumers`、`close` 排空（形态 A/B）；1P/4S 压测、动态订阅 churn、发布中途晚订阅（支持 `-DCKIT_BSPMC_N=...` 调整规模）。 |
+| `ckit_test_mpmc_mine` | [`mpmc/test_mpmc_mine.cpp`](mpmc/test_mpmc_mine.cpp) | 自研 `mine_mpmc`：容量/回绕/随机差分（vs `std::deque`）、`string`/`unique_ptr`/`alignas(64)` 类型与生命周期、weak/strong 六个入口、多生产者多消费者不丢不重 + 同生产者次序、cap 1/2 高竞争、双字撕裂校验、并发生命周期（支持 `-DCKIT_MPMC_MINE_N=...` 调整规模）。 |
+| `ckit_test_broadcast_spmc` | [`broadcast_spmc/test_broadcast_spmc.cpp`](broadcast_spmc/test_broadcast_spmc.cpp) | 容量 `bit_ceil`、广播扇出、晚订阅、反压、环形回绕、`ack_batch` 分段确认、`Subscriber` 移动/RAII/`MaxConsumers`、`close` 排空（形态 A/B）；非平凡析构 `T` 的析构计数（refresh 回收 / 析构排空 / 慢订阅者钉住 / `shared_ptr` 释放）；1P/4S 压测、动态订阅 churn、发布中途晚订阅、并发生命周期（支持 `-DCKIT_BSPMC_N=...` 调整规模）。 |
 | `ckit_test_chase_lev` | [`chase_lev/test_chase_lev.cpp`](chase_lev/test_chase_lev.cpp) | owner 端 LIFO pop、thief 端 FIFO steal、动态扩容、空/满边界及 owner + 3 thief 不丢不重验证（支持 `-DCKIT_CHASE_N=...` 调整规模）。 |
 | `ckit_test_ebr` | [`reclamation/test_ebr.cpp`](reclamation/test_ebr.cpp) | Treiber 栈 + `ebr::guard_ptr`：受保护 pop、`reclaim()`、4 线程混合压测、纪元推进后残留对象有界性校验。 |
 | `ckit_test_hp` | [`reclamation/test_hp.cpp`](reclamation/test_hp.cpp) | 同款 Treiber 栈切换 `hp::hazard_pointer<>` / `hp::concurrent_ptr` / `hp::guard_ptr` 并发压测。 |
@@ -86,7 +87,7 @@ genmc -- tests/reclamation/genmc/ebr_model.cpp
 | `inflight_model.cpp` | `-DADD_AFTER_SUB` |
 | `broadcast_spmc/genmc/`（`spmc_reuse/dekker/batch/close_model.cpp`） | `-DMUT_NO_FP`、`-DMUT_NO_FS`、`-DMUT_NO_W2_REREAD`（dekker）、`-DMUT_WADV_RELAXED`（batch）、`-DMUT_REVERSE_CLOSE_CHECK`、`-DMUT_CLOSE_RELAXED`（close）。另：reuse 的 `-DMUT_CAS_REL_ONLY` / `-DMUT_WUPD_RELAXED` 被 `subscribe()` 的 `seq_cst` fence 兜底，预期仍为 clean（见 `docs/broadcast_spmc.md` §9） |
 
-验证结果：11 个基准模型全部输出 `Verification complete. No errors were detected`（BroadcastSPMC 四个模型的 clean 完整执行数分别为 99358 / 51080 / 5252 / 35）；上述 20 个缺陷变异宏全部被 GenMC 检出并报告反例。BroadcastSPMC 的四个模型使用 C++17 `inline` 变量并以 `--unroll=8` 界定重试循环，`run_all.sh` 已按目录自动传入对应编译/运行参数。
+验证结果：11 个基准模型全部输出 `Verification complete. No errors were detected`（BroadcastSPMC 四个模型的 clean 完整执行数分别为 reuse 14980 / dekker 2668 / batch 1031 / close 35；模型同时模拟"非平凡析构 `T`"的生命周期——refresh 把已回收槽位标成已析构，消费端读到即断言失败）；上述 20 个缺陷变异宏全部被 GenMC 检出并报告反例。BroadcastSPMC 的四个模型使用 C++17 `inline` 变量并以 `--unroll=8` 界定重试循环，`run_all.sh` 已按目录自动传入对应编译/运行参数。
 
 ## 扩展测试
 
